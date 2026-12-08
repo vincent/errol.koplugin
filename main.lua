@@ -39,12 +39,17 @@ function Network.json_request(url, method, payload_tbl)
         sink = ltn12.sink.table(resp_body)
     }
 
+    -- Custom header from config.lua (assigned once ConfigProvider is defined)
+    local extra = Network.get_extra_header and Network.get_extra_header()
+    if extra then
+        req_params.headers = { [extra.name] = extra.value }
+    end
+
     if payload_tbl then
         local json_str = json.encode(payload_tbl)
-        req_params.headers = {
-            ["Content-Type"] = "application/json",
-            ["Content-Length"] = #json_str
-        }
+        req_params.headers = req_params.headers or {}
+        req_params.headers["Content-Type"] = "application/json"
+        req_params.headers["Content-Length"] = #json_str
         req_params.source = ltn12.source.string(json_str)
         req_params.method = "POST" 
     end
@@ -249,6 +254,19 @@ function ConfigProvider.get_settings()
         return conf
     end
     return { token = "", chat_id = "" }
+end
+
+-- Optional custom HTTP header from config.lua: header = { name = "X-Key", value = "secret" }
+-- Returns { name, value } or nil. Used by Network.json_request.
+function Network.get_extra_header()
+    -- Wrapped in a closure: get_settings locates config.lua via the caller's source path
+    local ok, cfg = pcall(function() return ConfigProvider.get_settings() end)
+    local h = ok and cfg and cfg.header
+    if type(h) == "table" and type(h.name) == "string" and h.name ~= ""
+       and h.value ~= nil then
+        return { name = h.name, value = tostring(h.value) }
+    end
+    return nil
 end
 
 --------------------------------------------------------------------------------

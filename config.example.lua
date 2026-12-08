@@ -5,7 +5,9 @@ return {
     },
     discord = {
         webhook_url = "https://discord.com/api/webhooks/123/ABC" -- webhook from discord channel
-    }
+    },
+    -- Optional: custom HTTP header added to every Errol API request (e.g. for a proxy)
+    -- header = { name = "X-Api-Key", value = "my-secret" },
 }
 
 --[[

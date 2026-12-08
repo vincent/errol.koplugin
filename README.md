@@ -65,7 +65,9 @@ return {
     discord = {
         -- How to create a webhook: https://support.discord.com/hc/en-us/articles/228383668-Intro-to-Webhooks
         webhook_url = "https://discord.com/api/webhooks/123/ABC"
-    }
+    },
+    -- Optional: custom HTTP header sent with every Errol API request
+    -- header = { name = "X-Api-Key", value = "my-secret" },
 }
 ```
 
