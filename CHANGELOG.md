@@ -2,6 +2,13 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.4] - 2026-12-08 - Reading Events
+### Added
+- **Reading events:** Optional messages when you start a book, finish it, or close it (with current progress %). Sent to Telegram and/or Discord (embeds) through the existing queue, so they work offline too.
+- **Auto-finish:** A book is reported as finished once, when it reaches the end or is closed at 95% or more.
+- **Mark book as finished:** New menu item (Tools -> Errol) to send the finished event manually.
+- **Settings -> Reading events:** Independent toggles for Started (on by default), Finished (on) and Progress % (off).
+
 ## [0.3] - 2025-12-23 - Discord Embeds & Architecture Overhaul
 ### Added
 - **Discord Rich Embeds:** Highlights sent to Discord now use beautiful "Embed" cards with gold side-bars, containing formatted quotes, chapter info, page numbers, and dates in the footer.
