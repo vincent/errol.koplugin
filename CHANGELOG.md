@@ -2,6 +2,10 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.5] - 2026-12-08 - Custom Request Header
+### Added
+- **Custom header:** Optional `header = { name = "...", value = "..." }` in `config.lua`. It is sent along with the existing headers on every `json_request` call (Telegram, Discord, downloader file info).
+
 ## [0.4] - 2026-12-08 - Reading Events
 ### Added
 - **Reading events:** Optional messages when you start a book, finish it, or close it (with current progress %). Sent to Telegram and/or Discord (embeds) through the existing queue, so they work offline too.
