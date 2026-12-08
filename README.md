@@ -33,6 +33,7 @@ Designed for seamless reading, it supports **offline queuing**, automatic backgr
 *   **Offline First:** Reading on the subway or in flight mode? Errol queues your highlights and automatically sends them when you're back online.
 *   **Rich Metadata:** Includes book title, chapter, page number (supports **Stable/Print page numbers**), and reading progress with every quote.
 *   **Book Downloader:** (Telegram Only) Send book files to your bot, and download them directly to your device via the Errol menu.
+*   **Reading Events:** Optionally get notified when you start a book, finish it (auto at 95%+ or manually), or close it with your current progress %.
 *   **Customizable:**
     *   Toggle platforms individually (Telegram/Discord).
     *   Choose your preferred date & time format.
@@ -105,9 +106,11 @@ Go to **Tools (Wrench icon) -> Errol**:
 *   **Settings:**
     *   **Check wifi interval:** How often to check connection for autosend (default 15m).
     *   **Platforms:** Toggle Telegram / Discord on or off.
+    *   **Reading events:** Toggle Book started / Book finished / Progress % on close.
     *   **Date & Time Format:** Customize the timestamp format.
     *   **Set Download Directory:** Choose where Telegram books are saved.
     *   **About:** Check plugin version and updates.
+*   **Mark book as finished:** Manually send the finished event for the open book.
 *   **Autosend when online:** Toggle background syncing.
 *   **Download Books (Telegram):** Fetch documents sent to your bot.
 *   **Queue:** View count of pending items. Tap to open **Queue Manager** (delete or send items).

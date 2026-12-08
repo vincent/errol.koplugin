@@ -106,6 +106,15 @@ function SettingsManager.set_date_day_first(v) set_s("errol_date_day_first", v) 
 function SettingsManager.is_spoiler_enabled() return get_b("errol_spoiler_enabled", false) end
 function SettingsManager.set_spoiler_enabled(v) set_s("errol_spoiler_enabled", v) end
 
+-- Reading events (book started / finished / progress)
+SettingsManager.FINISHED_THRESHOLD = 95
+function SettingsManager.is_event_started() return get_b("errol_event_started", true) end
+function SettingsManager.set_event_started(v) set_s("errol_event_started", v) end
+function SettingsManager.is_event_finished() return get_b("errol_event_finished", true) end
+function SettingsManager.set_event_finished(v) set_s("errol_event_finished", v) end
+function SettingsManager.is_event_progress() return get_b("errol_event_progress", false) end
+function SettingsManager.set_event_progress(v) set_s("errol_event_progress", v) end
+
 -- State
 function SettingsManager.get_last_update_id() return tonumber(get_s("errol_last_update_id", 0)) end
 function SettingsManager.set_last_update_id(v) set_s("errol_last_update_id", tonumber(v)) end
@@ -287,7 +296,19 @@ function TelegramExporter.send_to_discord(cfg, payload)
     
     local discord_json = {}
     
-    if type(payload) == "table" and payload.meta then
+    if type(payload) == "table" and payload.meta and payload.meta.kind then
+        -- Reading event (started / finished / progress)
+        local meta = payload.meta
+        local colors = { started = 3447003, progress = 3447003, finished = 5763719 } -- Blue / Green
+        discord_json = {
+            embeds = {{
+                title = string.format("%s — %s", meta.title or "Unknown", meta.author or "Unknown"),
+                description = meta.event_label or "",
+                color = colors[meta.kind] or 3447003,
+                footer = { text = meta.date_label or "" }
+            }}
+        }
+    elseif type(payload) == "table" and payload.meta then
         -- V2: Structured
         local meta = payload.meta
         local q_clean = (meta.quote_clean or meta.quote or ""):gsub('<span class="tg%-spoiler">', "||"):gsub('</span>', "||")
@@ -316,6 +337,68 @@ function TelegramExporter.send_to_discord(cfg, payload)
     Network.json_request(cfg.discord.webhook_url, "POST", discord_json)
 end
 
+
+-- Builds a reading event payload ({html, meta}) with meta.kind set.
+-- kind: "started" | "finished" | "progress"; percent: 0-100 (optional)
+function TelegramExporter.compose_event_message(kind, meta_bundler, percent)
+    local props = meta_bundler.raw or {}
+    local filename = meta_bundler.file_path and meta_bundler.file_path:match("([^/]+)$") or "Unknown"
+
+    local title = props.title
+    if not title or title == "" then title = filename end
+
+    local author = props.authors or props.author or props.creator
+    if type(author) == "table" then author = table.concat(author, ", ") end
+
+    local header_text = title
+    local t_tag, a_tag
+    if author and author ~= "" then
+        header_text = title .. " — " .. author
+        t_tag = TelegramExporter.format_tag(title)
+        a_tag = TelegramExporter.format_tag(author:match("^[^,]+") or author)
+    end
+
+    local event_label
+    if kind == "started" then
+        event_label = "🚀 Started reading"
+    elseif kind == "finished" then
+        event_label = "✅ Finished reading"
+    else
+        event_label = string.format("📊 Progress: %d%%", percent or 0)
+    end
+
+    local time_fmt = SettingsManager.is_time_24h() and "%H:%M" or "%I:%M %p"
+    local date_fmt = SettingsManager.is_date_day_first() and "%d %b %Y" or "%b %d %Y"
+    local dt_str = os.date(time_fmt .. " " .. date_fmt)
+
+    local lines = {
+        "📖 <b>" .. TelegramExporter.clean_html(header_text) .. "</b>",
+        event_label,
+        "📆 " .. dt_str,
+    }
+
+    local tags = {}
+    if t_tag then table.insert(tags, "#" .. t_tag) end
+    if a_tag then table.insert(tags, "#" .. a_tag) end
+    if #tags > 0 then
+        table.insert(lines, "")
+        table.insert(lines, "🏷️ " .. table.concat(tags, " "))
+    end
+
+    return {
+        html = table.concat(lines, "\n"),
+        meta = {
+            kind = kind,
+            percent = percent,
+            title = title,
+            author = author,
+            event_label = event_label,
+            date_label = "📆 " .. dt_str,
+            tags = tags,
+            source_path = meta_bundler.file_path,
+        }
+    }
+end
 
 function TelegramExporter.compose_message(quote, meta_bundler, options)
     local opts = options or {}
@@ -665,6 +748,40 @@ function TelegramExporter.execute_delivery(payload, ui_context)
     runner_logic()
 end
 
+-- Quiet, non-interactive delivery for reading events (no toasts, no Wi-Fi prompt).
+-- Sends immediately when online with an empty queue; otherwise queues it.
+-- Returns true if sent/queued, false if nothing to do.
+function TelegramExporter.deliver_event(payload)
+    if not (SettingsManager.is_telegram_enabled() or SettingsManager.is_discord_enabled()) then
+        return false
+    end
+    local cfg = ConfigProvider.get_settings()
+
+    local function queue()
+        CacheManager.push(payload)
+        if not BackgroundRunner.is_running then BackgroundRunner.start() end
+    end
+
+    local ok_net, _, c = pcall(Network.get, "http://clients3.google.com/generate_204")
+    if ok_net and c == 204 then
+        if CacheManager.count() > 0 then
+            CacheManager.push(payload)
+            BackgroundRunner.stop()
+            BackgroundRunner.start(true)
+        else
+            if SettingsManager.is_telegram_enabled() then
+                TelegramExporter.send_telegram(cfg, payload.html)
+            end
+            if SettingsManager.is_discord_enabled() then
+                TelegramExporter.send_to_discord(cfg, payload)
+            end
+        end
+    else
+        queue()
+    end
+    return true
+end
+
 --------------------------------------------------------------------------------
 -- Telegram Downloader
 --------------------------------------------------------------------------------
@@ -880,6 +997,110 @@ function TelegramPlugin:init()
         self:check_cache_on_startup()
         self:checkRemoteVersion()
     end)
+end
+
+--------------------------------------------------------------------------------
+-- Reading events (started / finished / progress)
+--------------------------------------------------------------------------------
+-- Current reading position as 0-100 (nil if unknown).
+function TelegramPlugin:_currentPercent()
+    local doc = self.ui and self.ui.document
+    if not doc then return nil end
+    local ok, pct = pcall(function()
+        local cur, tot = doc:getCurrentPage(), doc:getPageCount()
+        if cur and tot and tot > 0 then return (cur / tot) * 100 end
+    end)
+    if ok and pct then return pct end
+    local ds = self.ui.doc_settings
+    local saved = ds and ds:readSetting("percent_finished")
+    if saved then return saved * 100 end
+    return nil
+end
+
+function TelegramPlugin:_docFlag(key)
+    local ds = self.ui and self.ui.doc_settings
+    return ds and ds:readSetting(key)
+end
+
+function TelegramPlugin:_setDocFlag(key, value)
+    local ds = self.ui and self.ui.doc_settings
+    if not ds then return end
+    ds:saveSetting(key, value)
+    if ds.flush then pcall(function() ds:flush() end) end
+end
+
+function TelegramPlugin:_sendEvent(kind, percent)
+    local data = SystemLayer.get_document_metadata(self.ui.document, self.ui)
+    local payload = TelegramExporter.compose_event_message(kind, data, percent)
+    return TelegramExporter.deliver_event(payload)
+end
+
+-- Sends "finished" once per book. force=true skips the threshold check.
+-- Returns true if the event was sent.
+function TelegramPlugin:_maybeSendFinished(force)
+    if not SettingsManager.is_event_finished() then return false end
+    if self:_docFlag("errol_finished_sent") then return false end
+    local pct = self:_currentPercent()
+    if not force and not (pct and pct >= SettingsManager.FINISHED_THRESHOLD) then return false end
+    if self:_sendEvent("finished", 100) then
+        self:_setDocFlag("errol_finished_sent", true)
+        return true
+    end
+    return false
+end
+
+function TelegramPlugin:onReaderReady()
+    pcall(function()
+        if not self.ui.document then return end
+        if self:_docFlag("errol_started_sent") then return end
+        -- Set the flag first: a book already mid-read when the plugin was installed
+        -- must not trigger a bogus "started" later.
+        self:_setDocFlag("errol_started_sent", true)
+        if not SettingsManager.is_event_started() then return end
+        local pct = self:_currentPercent()
+        if pct and pct >= 5 then return end
+        self:_sendEvent("started", pct and math.floor(pct) or 0)
+    end)
+end
+
+function TelegramPlugin:onEndOfBook()
+    pcall(function()
+        if self.ui.document then self:_maybeSendFinished(false) end
+    end)
+    return false -- let other handlers (e.g. end-of-book action) run
+end
+
+function TelegramPlugin:onCloseDocument()
+    pcall(function()
+        if not self.ui.document then return end
+        if self:_maybeSendFinished(false) then return end
+        if not SettingsManager.is_event_progress() then return end
+        local pct = self:_currentPercent()
+        if not pct then return end
+        pct = math.floor(pct + 0.5)
+        if self:_docFlag("errol_last_progress_sent") == pct then return end
+        if self:_sendEvent("progress", pct) then
+            self:_setDocFlag("errol_last_progress_sent", pct)
+        end
+    end)
+end
+
+function TelegramPlugin:markBookFinished()
+    if not self.ui.document then
+        DEPENDENCIES.ui:show(DEPENDENCIES.info:new{ text = DEPENDENCIES.i18n("Open a book first"), duration = 2 })
+        return
+    end
+    if not SettingsManager.is_event_finished() then
+        DEPENDENCIES.ui:show(DEPENDENCIES.info:new{ text = DEPENDENCIES.i18n("Enable 'Finished' in Reading events first"), duration = 3 })
+        return
+    end
+    if self:_docFlag("errol_finished_sent") then
+        DEPENDENCIES.ui:show(DEPENDENCIES.info:new{ text = DEPENDENCIES.i18n("Already marked as finished"), duration = 2 })
+        return
+    end
+    if self:_maybeSendFinished(true) then
+        DEPENDENCIES.ui:show(DEPENDENCIES.info:new{ text = DEPENDENCIES.i18n("Book marked as finished"), duration = 2 })
+    end
 end
 
 function TelegramPlugin:getLocalVersion()
@@ -1371,11 +1592,32 @@ function TelegramPlugin:onMainMenuItems()
         }
     }
 
+    local function event_toggle(label, getter, setter)
+        return {
+            text = DEPENDENCIES.i18n(label),
+            checked_func = function() return getter() end,
+            callback = function(tm)
+                setter(not getter())
+                if tm then tm:updateItems() end
+            end,
+        }
+    end
+
+    local events_item = {
+        text = DEPENDENCIES.i18n("Reading events"),
+        sub_item_table = {
+            event_toggle("Book started", SettingsManager.is_event_started, SettingsManager.set_event_started),
+            event_toggle("Book finished (≥95% on close)", SettingsManager.is_event_finished, SettingsManager.set_event_finished),
+            event_toggle("Progress % on close", SettingsManager.is_event_progress, SettingsManager.set_event_progress),
+        }
+    }
+
     local settings_submenu = {
         text = DEPENDENCIES.i18n("Settings"),
         sub_item_table = {
             interval_item,
             platforms_item,
+            events_item,
             datetime_item,
             download_dir_item,
             {
@@ -1435,6 +1677,11 @@ function TelegramPlugin:onMainMenuItems()
                         SettingsManager.set_spoiler_enabled(not SettingsManager.is_spoiler_enabled())
                         if tm then tm:updateItems() end
                     end,
+                },
+                {
+                    text = DEPENDENCIES.i18n("Mark book as finished"),
+                    enabled_func = function() return self.ui.document ~= nil end,
+                    callback = function() self:markBookFinished() end,
                 },
                 {
                     text = DEPENDENCIES.i18n("Download Books (Telegram)"),
